@@ -71,13 +71,28 @@ def parse_schedule(html):
             if room_m:
                 room = room_m.group(1)
 
-            if "замена" in cell_text.lower():
-                rep_match = re.search(r'замена\s+(.+)', cell_text, re.I | re.S)
-                if rep_match:
-                    replace = rep_match.group(1).replace("\n", " ").strip()
+            replacement_marker = re.search(r'\bзамена\b', cell_text, re.I)
+            arrow_marker = re.search(r'(?:→|⇒|->|—>)', cell_text)
 
-                orig_idx = cell_text.lower().find("замена")
-                original_part = cell_text[:orig_idx].strip()
+            if replacement_marker or arrow_marker:
+                if replacement_marker:
+                    rep_match = re.search(
+                        r'\bзамена\b\s*[:：-]?\s*(.+)',
+                        cell_text,
+                        re.I | re.S,
+                    )
+                    original_part = cell_text[:replacement_marker.start()].strip()
+                else:
+                    rep_match = re.search(
+                        r'(.+?\s*(?:→|⇒|->|—>)\s*.+)',
+                        cell_text,
+                        re.S,
+                    )
+                    original_part = ""
+
+                if rep_match:
+                    replace = re.sub(r'\s+', ' ', rep_match.group(1)).strip()
+
                 orig_lines = [l.strip() for l in original_part.split("\n") if l.strip()]
                 for line in orig_lines:
                     if re.match(r'^\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}$', line):
@@ -87,7 +102,15 @@ def parse_schedule(html):
                         subject = cleaned
                         break
                 if not subject and replace:
-                    subject = replace.split("→")[0].split("—")[0].strip()
+                    original_match = re.match(
+                        r'(.+?)\s*(?:→|⇒|->|—>)\s*.+',
+                        replace,
+                        re.S,
+                    )
+                    if original_match:
+                        subject = original_match.group(1).strip(' -–—:')
+                    else:
+                        subject = replace.strip()
             else:
                 for line in lines:
                     time_m = re.match(r'^(\d{1,2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2})$', line)
