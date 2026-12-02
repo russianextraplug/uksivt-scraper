@@ -12,8 +12,11 @@ def _room_from_text(text):
     match = re.search(r"(?:каб\.?|кабинет|ауд\.?)\s*([\w\-/]+)", text, re.I)
     if match:
         return match.group(1)
-    match = re.search(r"·\s*([\w\-/]+)\s*$", text)
-    return match.group(1) if match and match.group(1).lower() != "без кабинета" else ""
+    if "·" in text:
+        room = text.rsplit("·", 1)[1].strip()
+        room = re.sub(r"^(?:каб\.?|кабинет|ауд\.?)\s*", "", room, flags=re.I).strip()
+        return "" if room.lower() == "без кабинета" else room
+    return ""
 
 
 def _subject_without_teacher(text):
