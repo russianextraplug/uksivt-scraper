@@ -6,6 +6,51 @@ from patchright.async_api import async_playwright
 
 GROUP_ID = "63"
 URL = f"https://schedule.uksivt.ru/public?id={GROUP_ID}&mode=group&semester=1"
+SATURDAY_TIMES = {
+    "1": "08:00-09:30",
+    "2": "09:40-11:10",
+    "3": "11:20-12:50",
+    "4": "13:00-14:30",
+    "5": "14:40-16:10",
+    "6": "16:20-17:50",
+    "7": "18:00-19:30",
+}
+REMOVED_DAY_NAMES = {
+    "пн": "Понедельник",
+    "пнд": "Понедельник",
+    "вт": "Вторник",
+    "втр": "Вторник",
+    "ср": "Среда",
+    "срд": "Среда",
+    "чт": "Четверг",
+    "чтв": "Четверг",
+    "пт": "Пятница",
+    "птн": "Пятница",
+    "сб": "Суббота",
+    "сбт": "Суббота",
+}
+
+
+def _removed_lessons(soup, headers):
+    removed = {}
+    header_by_day = {
+        day_name.split(" ", 1)[0].lower(): day_name
+        for day_name in headers
+        if day_name
+    }
+    for item in soup.select(".wk-note"):
+        text = item.get_text(" ", strip=True)
+        for match in re.finditer(
+            r"\b(пнд|втр|срд|чтв|птн|сбт|пн|вт|ср|чт|пт|сб),?\s*(?:\d{1,2}\.\d{1,2},?\s*)?(\d+)-я\s*(?:пара|пары)\s*—\s*«([^»]+)»\s*больше не стоит",
+            text,
+            re.I,
+        ):
+            day, para, subject = match.groups()
+            full_day = REMOVED_DAY_NAMES[day.lower()]
+            day_name = header_by_day.get(full_day.lower())
+            if day_name:
+                removed[(day_name, para)] = {"subject": subject}
+    return removed
 
 
 def _room_from_text(text):
@@ -81,17 +126,38 @@ def parse_schedule(html):
         for index, cell in enumerate(cells[1:], 1):
             if index >= len(headers) or not headers[index]:
                 continue
-            parsed = _parse_cell(cell, default_time)
+            day_name = headers[index]
+            actual_time = SATURDAY_TIMES.get(para, default_time) if day_name.startswith("Суббота ") else default_time
+            parsed = _parse_cell(cell, actual_time)
             if not parsed:
                 continue
             subject, room, replace, actual_time = parsed
-            days_data[headers[index]].append({
+            days_data[day_name].append({
                 "para": para,
                 "time": actual_time,
                 "subject": subject,
                 "room": room,
                 "replace": replace,
             })
+
+    for (day_name, para), lesson in _removed_lessons(soup, headers).items():
+        existing = next(
+            (row for row in days_data[day_name] if str(row["para"]) == para),
+            None,
+        )
+        if existing:
+            existing["subject"] = f"{lesson['subject']} (Пара снята)"
+            existing["room"] = ""
+            existing["replace"] = ""
+            continue
+        days_data[day_name].append({
+            "para": para,
+            "time": SATURDAY_TIMES.get(para, "") if day_name.startswith("Суббота ") else "",
+            "subject": f"{lesson['subject']} (Пара снята)",
+            "room": "",
+            "replace": "",
+        })
+        days_data[day_name].sort(key=lambda row: int(row["para"]))
 
     return {"days": days_data, "group": "25ВЕБ-3"}
 
