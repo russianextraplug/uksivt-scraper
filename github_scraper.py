@@ -225,6 +225,8 @@ async def main():
         html = await page.content()
         await browser.close()
         data = parse_schedule(html)
+        if not any(data["days"].values()):
+            raise RuntimeError("Расписание пустое — cache.json не перезаписываю")
         with open("cache.json", "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
         print("Успешно сохранено в cache.json!")
