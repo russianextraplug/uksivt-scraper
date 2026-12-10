@@ -70,23 +70,57 @@ def _subject_without_teacher(text):
 
 
 def _parse_cell(cell, default_time):
-    subject_node = cell.select_one(".cell b")
+    othertime = cell.select_one(".othertime")
+    if othertime:
+        match = re.search(r"(\d{2}:\d{2})\s*[–—-]\s*(\d{2}:\d{2})", othertime.get_text(" ", strip=True))
+        if match:
+            default_time = f"{match.group(1)}-{match.group(2)}"
+
+    cell_div = cell.select_one(".cell")
+    if not cell_div:
+        return None
+    subject_node = cell_div.select_one("b")
     if not subject_node:
         return None
 
     subject = subject_node.get_text(" ", strip=True)
-    meta = cell.select_one(".cell .meta")
-    room = _room_from_text(meta.get_text(" ", strip=True)) if meta else ""
-    replacement = cell.select_one(".cell .sub")
+    note_node = cell_div.select_one("i")
+    note = note_node.get_text(" ", strip=True) if note_node else ""
+
+    meta = cell_div.select_one(".meta")
+    meta_text = meta.get_text(" ", strip=True) if meta else ""
+    if note:
+        meta_text = meta_text.replace(note, "", 1).strip(" ·")
+    room = _room_from_text(meta_text)
+
+    if "gone" in cell_div.get("class", []):
+        return subject, "", "", "снята", default_time
+
     replace = ""
-    if replacement:
-        now = replacement.select_one(".now")
-        now_text = now.get_text(" ", strip=True) if now else ""
-        replace = _subject_without_teacher(now_text) if now_text else ""
-        replacement_room = _room_from_text(now_text)
-        if replacement_room or re.search(r"без\s+кабинета", now_text, re.I):
-            room = replacement_room
-    return subject, room, replace, default_time
+    change = ""
+    if "incoming" in cell_div.get("class", []):
+        change = "добавлена"
+        replace = note or "дополнительная пара"
+    else:
+        was = cell_div.select_one(".was")
+        was_text = was.get_text(" ", strip=True) if was else ""
+        if re.match(r"^было:", was_text, re.I):
+            chg = cell_div.select_one(".chg")
+            chg_text = chg.get_text(" ", strip=True) if chg else ""
+            change = "перенос" if chg_text.lower().startswith("перенос") else "замена"
+            replace = f"было: {re.sub(r'^было:\s*', '', was_text, flags=re.I)}"
+        else:
+            replacement = cell_div.select_one(".sub")
+            if replacement:
+                now = replacement.select_one(".now")
+                now_text = now.get_text(" ", strip=True) if now else ""
+                if now_text:
+                    change = "замена"
+                    replace = _subject_without_teacher(now_text)
+                replacement_room = _room_from_text(now_text)
+                if replacement_room or re.search(r"без\s+кабинета", now_text, re.I):
+                    room = replacement_room
+    return subject, room, replace, change, default_time
 
 
 def parse_schedule(html):
@@ -131,13 +165,14 @@ def parse_schedule(html):
             parsed = _parse_cell(cell, actual_time)
             if not parsed:
                 continue
-            subject, room, replace, actual_time = parsed
+            subject, room, replace, change, actual_time = parsed
             days_data[day_name].append({
                 "para": para,
                 "time": actual_time,
                 "subject": subject,
                 "room": room,
                 "replace": replace,
+                "change": change,
             })
 
     for (day_name, para), lesson in _removed_lessons(soup, headers).items():
@@ -146,16 +181,18 @@ def parse_schedule(html):
             None,
         )
         if existing:
-            existing["subject"] = f"{lesson['subject']} (Пара снята)"
+            existing["subject"] = lesson["subject"]
             existing["room"] = ""
             existing["replace"] = ""
+            existing["change"] = "снята"
             continue
         days_data[day_name].append({
             "para": para,
             "time": SATURDAY_TIMES.get(para, "") if day_name.startswith("Суббота ") else "",
-            "subject": f"{lesson['subject']} (Пара снята)",
+            "subject": lesson["subject"],
             "room": "",
             "replace": "",
+            "change": "снята",
         })
         days_data[day_name].sort(key=lambda row: int(row["para"]))
 
