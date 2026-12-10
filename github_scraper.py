@@ -108,7 +108,7 @@ def _parse_cell(cell, default_time):
             chg = cell_div.select_one(".chg")
             chg_text = chg.get_text(" ", strip=True) if chg else ""
             change = "перенос" if chg_text.lower().startswith("перенос") else "замена"
-            replace = f"было: {re.sub(r'^было:\s*', '', was_text, flags=re.I)}"
+            replace = "было: " + re.sub(r"^было:\s*", "", was_text, flags=re.I)
         else:
             replacement = cell_div.select_one(".sub")
             if replacement:
