@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+from urllib.parse import urljoin
 from bs4 import BeautifulSoup
 from patchright.async_api import async_playwright
 
@@ -16,38 +17,23 @@ SATURDAY_TIMES = {
     "7": "18:00-19:30",
 }
 REMOVED_DAY_NAMES = {
-    "пн": "Понедельник",
-    "пнд": "Понедельник",
-    "вт": "Вторник",
-    "втр": "Вторник",
-    "ср": "Среда",
-    "срд": "Среда",
-    "чт": "Четверг",
-    "чтв": "Четверг",
-    "пт": "Пятница",
-    "птн": "Пятница",
-    "сб": "Суббота",
-    "сбт": "Суббота",
+    "пн": "Понедельник", "пнд": "Понедельник", "вт": "Вторник", "втр": "Вторник",
+    "ср": "Среда", "срд": "Среда", "чт": "Четверг", "чтв": "Четверг",
+    "пт": "Пятница", "птн": "Пятница", "сб": "Суббота", "сбт": "Суббота",
 }
 
 
 def _removed_lessons(soup, headers):
     removed = {}
-    header_by_day = {
-        day_name.split(" ", 1)[0].lower(): day_name
-        for day_name in headers
-        if day_name
-    }
+    header_by_day = {day_name.split(" ", 1)[0].lower(): day_name for day_name in headers if day_name}
     for item in soup.select(".wk-note"):
         text = item.get_text(" ", strip=True)
         for match in re.finditer(
             r"\b(пнд|втр|срд|чтв|птн|сбт|пн|вт|ср|чт|пт|сб),?\s*(?:\d{1,2}\.\d{1,2},?\s*)?(\d+)-я\s*(?:пара|пары)\s*—\s*«([^»]+)»\s*больше не стоит",
-            text,
-            re.I,
+            text, re.I,
         ):
             day, para, subject = match.groups()
-            full_day = REMOVED_DAY_NAMES[day.lower()]
-            day_name = header_by_day.get(full_day.lower())
+            day_name = header_by_day.get(REMOVED_DAY_NAMES[day.lower()].lower())
             if day_name:
                 removed[(day_name, para)] = {"subject": subject}
     return removed
@@ -86,7 +72,6 @@ def _parse_cell(cell, default_time):
     subject = subject_node.get_text(" ", strip=True)
     note_node = cell_div.select_one("i")
     note = note_node.get_text(" ", strip=True) if note_node else ""
-
     meta = cell_div.select_one(".meta")
     meta_text = meta.get_text(" ", strip=True) if meta else ""
     if note:
@@ -148,10 +133,7 @@ def parse_schedule(html):
         cells = tr.find_all(["td", "th"])
         if len(cells) < 2:
             continue
-        match = re.match(
-            r"^(\d+)\s*(\d{2}:\d{2})(?:\s*(\d{2}:\d{2}))?",
-            cells[0].get_text(" ", strip=True),
-        )
+        match = re.match(r"^(\d+)\s*(\d{2}:\d{2})(?:\s*(\d{2}:\d{2}))?", cells[0].get_text(" ", strip=True))
         if not match:
             continue
         para, start, end = match.groups()
@@ -163,38 +145,24 @@ def parse_schedule(html):
             day_name = headers[index]
             actual_time = SATURDAY_TIMES.get(para, default_time) if day_name.startswith("Суббота ") else default_time
             parsed = _parse_cell(cell, actual_time)
-            if not parsed:
-                continue
-            subject, room, replace, change, actual_time = parsed
-            days_data[day_name].append({
-                "para": para,
-                "time": actual_time,
-                "subject": subject,
-                "room": room,
-                "replace": replace,
-                "change": change,
-            })
+            if parsed:
+                subject, room, replace, change, actual_time = parsed
+                days_data[day_name].append({
+                    "para": para, "time": actual_time, "subject": subject,
+                    "room": room, "replace": replace, "change": change,
+                })
 
     for (day_name, para), lesson in _removed_lessons(soup, headers).items():
-        existing = next(
-            (row for row in days_data[day_name] if str(row["para"]) == para),
-            None,
-        )
+        existing = next((row for row in days_data[day_name] if str(row["para"]) == para), None)
         if existing:
-            existing["subject"] = lesson["subject"]
-            existing["room"] = ""
-            existing["replace"] = ""
-            existing["change"] = "снята"
-            continue
-        days_data[day_name].append({
-            "para": para,
-            "time": SATURDAY_TIMES.get(para, "") if day_name.startswith("Суббота ") else "",
-            "subject": lesson["subject"],
-            "room": "",
-            "replace": "",
-            "change": "снята",
-        })
-        days_data[day_name].sort(key=lambda row: int(row["para"]))
+            existing.update(subject=lesson["subject"], room="", replace="", change="снята")
+        else:
+            days_data[day_name].append({
+                "para": para,
+                "time": SATURDAY_TIMES.get(para, "") if day_name.startswith("Суббота ") else "",
+                "subject": lesson["subject"], "room": "", "replace": "", "change": "снята",
+            })
+            days_data[day_name].sort(key=lambda row: int(row["para"]))
 
     return {"days": days_data, "group": "25ВЕБ-3"}
 
@@ -202,10 +170,7 @@ def parse_schedule(html):
 async def main():
     async with async_playwright() as p:
         browser = await p.chromium.launch_persistent_context(
-            user_data_dir=".browser_data",
-            channel="chrome",
-            headless=False,
-            no_viewport=True,
+            user_data_dir=".browser_data", channel="chrome", headless=False, no_viewport=True,
             args=["--no-sandbox", "--disable-setuid-sandbox"],
         )
         page = await browser.new_page()
@@ -214,22 +179,34 @@ async def main():
         print("Ждем прохождения проверки Cloudflare и появления таблицы (до 60 секунд)...")
         try:
             await page.wait_for_selector("table", timeout=60000)
-            print("✅ Таблица успешно загружена!")
+            collected = []
+            for week_index in range(2):
+                collected.append(parse_schedule(await page.content()))
+                if week_index == 0:
+                    href = await page.locator('.wk-nav a.arrow[title="Следующая неделя"]').first.get_attribute("href")
+                    if not href:
+                        raise RuntimeError("Ссылка на следующую неделю не найдена")
+                    await page.goto(urljoin(page.url, href), wait_until="domcontentloaded", timeout=60000)
+                    await page.wait_for_selector("table", timeout=60000)
         except Exception as e:
-            print(f"⚠️ Ошибка загрузки таблицы: {e}")
+            print(f"Ошибка загрузки расписания: {e}")
             with open("debug.html", "w", encoding="utf-8") as f:
                 f.write(await page.content())
             await browser.close()
             raise
-
-        html = await page.content()
         await browser.close()
-        data = parse_schedule(html)
-        if not any(data["days"].values()):
+
+        merged = {"days": {}, "group": collected[0]["group"]}
+        for week in collected:
+            duplicates = set(merged["days"]) & set(week["days"])
+            if duplicates:
+                raise RuntimeError(f"Повторяющиеся даты в расписании: {sorted(duplicates)}")
+            merged["days"].update(week["days"])
+        if not any(merged["days"].values()):
             raise RuntimeError("Расписание пустое — cache.json не перезаписываю")
         with open("cache.json", "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        print("Успешно сохранено в cache.json!")
+            json.dump(merged, f, ensure_ascii=False, indent=2)
+        print("Успешно сохранено расписание на две недели в cache.json!")
 
 
 if __name__ == "__main__":
